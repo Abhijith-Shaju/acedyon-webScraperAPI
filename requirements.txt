@@ -1,0 +1,29 @@
+# Web framework
+fastapi==0.115.14
+uvicorn[standard]==0.34.3
+
+# Async HTTP client
+httpx==0.28.1
+
+# HTML parsing (if needed for fallback)
+selectolax==0.3.29
+
+# Retry / resilience
+tenacity==9.1.2
+
+# Database
+sqlmodel==0.0.24
+aiosqlite==0.21.0
+
+# Scheduling
+apscheduler==3.11.0
+
+# Testing
+pytest==8.4.1
+pytest-asyncio==1.0.0
+pytest-cov==6.2.1
+respx==0.22.0
+httpx==0.28.1
+
+# Dev utilities
+python-dotenv==1.1.1
