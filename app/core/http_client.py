@@ -14,6 +14,7 @@ Anti-detection rationale:
 """
 import asyncio
 import logging
+import os
 import random
 
 import httpx
@@ -35,9 +36,14 @@ MAX_RETRIES: int = 3
 # HTTP status codes that are transient and worth retrying
 _RETRYABLE_STATUS = {429, 500, 502, 503, 504}
 
-# Delay range between requests in seconds (mimics human reading time)
-_MIN_DELAY: float = 1.0
-_MAX_DELAY: float = 5.0
+
+def _get_delay_range() -> tuple[float, float]:
+    """Return min and max delay in seconds. Disabled during tests for speed."""
+    if os.getenv("TESTING") == "true" or os.getenv("ENV") == "test":
+        return 0.0, 0.0
+    min_d = float(os.getenv("HTTP_MIN_DELAY", "1.0"))
+    max_d = float(os.getenv("HTTP_MAX_DELAY", "5.0"))
+    return min_d, max_d
 
 
 def _is_retryable_response(exc: BaseException) -> bool:
@@ -59,15 +65,18 @@ class _TransientHTTPError(Exception):
 @retry(
     retry=retry_if_exception(_is_retryable_response),
     stop=stop_after_attempt(MAX_RETRIES),
-    wait=wait_exponential_jitter(initial=1, max=30, jitter=2),
+    wait=wait_exponential_jitter(initial=0.1 if os.getenv("TESTING") == "true" else 1, max=30, jitter=2),
     before_sleep=before_sleep_log(logger, logging.WARNING),
     reraise=True,
 )
 async def _fetch_with_retry(url: str, **kwargs) -> httpx.Response:
     """Inner fetch that raises _TransientHTTPError for tenacity to catch."""
     # Randomised delay before each request — breaks bot-detection timing patterns
-    delay = random.uniform(_MIN_DELAY, _MAX_DELAY)
-    await asyncio.sleep(delay)
+    min_d, max_d = _get_delay_range()
+    if max_d > 0:
+        delay = random.uniform(min_d, max_d)
+        if delay > 0:
+            await asyncio.sleep(delay)
 
     headers = {**get_headers(), **kwargs.pop("headers", {})}
 

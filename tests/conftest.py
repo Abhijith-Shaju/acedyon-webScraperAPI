@@ -1,2 +1,6 @@
 # tests/conftest.py
-# Intentionally empty — engine reset is handled per-fixture in test_routes.py
+import os
+import pytest
+
+# Ensure tests run with zero delay jitter for sub-second test execution
+os.environ["TESTING"] = "true"

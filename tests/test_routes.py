@@ -54,6 +54,15 @@ async def client(tmp_path):
     db_module._SessionLocal = None
 
 
+class TestRootEndpoint:
+    async def test_root_returns_200(self, client):
+        response = await client.get("/")
+        assert response.status_code == 200
+        data = response.json()
+        assert "docs" in data
+        assert "endpoints" in data
+
+
 class TestHealthEndpoint:
     async def test_health_returns_200(self, client):
         response = await client.get("/health")
@@ -90,9 +99,64 @@ class TestJobsEndpoint:
         response = await client.get("/jobs?limit=-1")
         assert response.status_code == 422
 
+    async def test_jobs_offset_beyond_total_returns_empty(self, client):
+        response = await client.get("/jobs?limit=10&offset=1000")
+        assert response.status_code == 200
+        assert response.json() == []
+
+    async def test_jobs_sql_injection_safe(self, client):
+        """SQL injection strings in q and tag must be treated as plain string literals."""
+        response = await client.get("/jobs?q=' OR 1=1 --&tag=' OR 'a'='a")
+        assert response.status_code == 200
+        assert response.json() == []
+
+    async def test_jobs_combined_filters(self, client):
+        import respx
+        import httpx
+        from tests.test_remoteok import REMOTEOK_FIXTURE
+        with respx.mock:
+            respx.get("https://remoteok.com/api").mock(
+                return_value=httpx.Response(200, json=REMOTEOK_FIXTURE)
+            )
+            await client.post("/scrape")
+
+        response = await client.get("/jobs?q=engineer&tag=python&source=remoteok&limit=10&offset=0")
+        assert response.status_code == 200
+        data = response.json()
+        assert len(data) == 1
+        assert data[0]["company"] == "AcmeCorp"
+
     async def test_jobs_keyword_filter_accepted(self, client):
         response = await client.get("/jobs?q=python")
         assert response.status_code == 200
+
+    async def test_jobs_tag_filter_accepted(self, client):
+        response = await client.get("/jobs?tag=python")
+        assert response.status_code == 200
+
+    async def test_jobs_tag_filter_matches_correctly(self, client):
+        import respx
+        import httpx
+        from tests.test_remoteok import REMOTEOK_FIXTURE
+        with respx.mock:
+            respx.get("https://remoteok.com/api").mock(
+                return_value=httpx.Response(200, json=REMOTEOK_FIXTURE)
+            )
+            await client.post("/scrape")
+
+        # In fixture, job 1 has tags ["python", "backend", "fastapi"], job 2 has ["react", "javascript"]
+        res_python = await client.get("/jobs?tag=python")
+        jobs_python = res_python.json()
+        assert len(jobs_python) == 1
+        assert "python" in jobs_python[0]["tags"]
+
+        res_react = await client.get("/jobs?tag=react")
+        jobs_react = res_react.json()
+        assert len(jobs_react) == 1
+        assert "react" in jobs_react[0]["tags"]
+
+        res_none = await client.get("/jobs?tag=nonexistenttag")
+        assert res_none.json() == []
 
 
 class TestScrapeEndpoint:
@@ -128,6 +192,23 @@ class TestScrapeEndpoint:
                 return_value=httpx.Response(200, json=REMOTEOK_FIXTURE)
             )
             await client.post("/scrape")
+        jobs = (await client.get("/jobs")).json()
+        assert len(jobs) == 2
+
+    async def test_repeated_scrape_deduplicates_and_adds_zero(self, client):
+        import respx
+        import httpx
+        from tests.test_remoteok import REMOTEOK_FIXTURE
+        with respx.mock:
+            respx.get("https://remoteok.com/api").mock(
+                return_value=httpx.Response(200, json=REMOTEOK_FIXTURE)
+            )
+            first_run = (await client.post("/scrape")).json()
+            assert first_run["jobs_added"] == 2
+
+            second_run = (await client.post("/scrape")).json()
+            assert second_run["jobs_added"] == 0
+
         jobs = (await client.get("/jobs")).json()
         assert len(jobs) == 2
 

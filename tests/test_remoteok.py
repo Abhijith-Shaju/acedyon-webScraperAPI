@@ -134,3 +134,123 @@ class TestRemoteOKScraper:
         scraper = RemoteOKScraper()
         results = await scraper.scrape()
         assert results[0].external_id == "remoteok-1"
+
+    @respx.mock
+    async def test_fallback_to_apply_url_when_url_missing(self):
+        """If 'url' is empty, fallback to 'apply_url'."""
+        fixture = [
+            {"legal": "metadata"},
+            {
+                "id": "remoteok-fallback",
+                "position": "DevOps Engineer",
+                "company": "CloudInc",
+                "url": "",
+                "apply_url": "https://cloudinc.com/careers/123",
+            },
+        ]
+        respx.get("https://remoteok.com/api").mock(
+            return_value=httpx.Response(200, json=fixture)
+        )
+        scraper = RemoteOKScraper()
+        results = await scraper.scrape()
+        assert len(results) == 1
+        assert results[0].url == "https://cloudinc.com/careers/123"
+
+    @respx.mock
+    async def test_malformed_records_skipped_gracefully(self):
+        """Records with empty title, whitespace company, or missing URLs must be skipped."""
+        malformed_fixture = [
+            {"legal": "metadata"},
+            {"id": "m1", "position": "  ", "company": "Co", "url": "https://co.com"},  # whitespace title
+            {"id": "m2", "position": "Valid Title", "company": "", "url": "https://co.com"},  # empty company
+            {"id": "m3", "position": "Valid Title", "company": "Co", "url": ""},  # no url or apply_url
+            {"id": "m4", "position": "Good Job", "company": "Good Co", "url": "https://good.com"},  # valid
+        ]
+        respx.get("https://remoteok.com/api").mock(
+            return_value=httpx.Response(200, json=malformed_fixture)
+        )
+        scraper = RemoteOKScraper()
+        results = await scraper.scrape()
+        assert len(results) == 1
+        assert results[0].external_id == "m4"
+
+    @respx.mock
+    async def test_invalid_epoch_falls_back_to_none(self):
+        """Non-numeric or invalid epoch must not raise ValueError."""
+        fixture = [
+            {"legal": "metadata"},
+            {
+                "id": "e1",
+                "position": "Title",
+                "company": "Co",
+                "url": "https://co.com",
+                "epoch": "not-a-number",
+            },
+        ]
+        respx.get("https://remoteok.com/api").mock(
+            return_value=httpx.Response(200, json=fixture)
+        )
+        scraper = RemoteOKScraper()
+        results = await scraper.scrape()
+        assert len(results) == 1
+        assert results[0].posted_at is None
+
+    @respx.mock
+    async def test_invalid_salary_strings_return_none(self):
+        """Malformed salary strings like '120k' or 'N/A' should parse to None."""
+        fixture = [
+            {"legal": "metadata"},
+            {
+                "id": "s1",
+                "position": "Title",
+                "company": "Co",
+                "url": "https://co.com",
+                "salary_min": "100k",
+                "salary_max": "N/A",
+            },
+        ]
+        respx.get("https://remoteok.com/api").mock(
+            return_value=httpx.Response(200, json=fixture)
+        )
+        scraper = RemoteOKScraper()
+        results = await scraper.scrape()
+        assert results[0].salary_min is None
+        assert results[0].salary_max is None
+
+    @respx.mock
+    async def test_non_list_tags_handled_gracefully(self):
+        """String tags or null tags should not raise TypeError."""
+        fixture = [
+            {"legal": "metadata"},
+            {
+                "id": "t1",
+                "position": "Title 1",
+                "company": "Co 1",
+                "url": "https://co.com/1",
+                "tags": "single-tag",
+            },
+            {
+                "id": "t2",
+                "position": "Title 2",
+                "company": "Co 2",
+                "url": "https://co.com/2",
+                "tags": None,
+            },
+        ]
+        respx.get("https://remoteok.com/api").mock(
+            return_value=httpx.Response(200, json=fixture)
+        )
+        scraper = RemoteOKScraper()
+        results = await scraper.scrape()
+        assert results[0].tags == ["single-tag"]
+        assert results[1].tags == []
+
+    @respx.mock
+    async def test_invalid_json_response_returns_empty_list(self):
+        """Non-JSON response text should log error and return []."""
+        respx.get("https://remoteok.com/api").mock(
+            return_value=httpx.Response(200, text="<html>Cloudflare Challenge</html>")
+        )
+        scraper = RemoteOKScraper()
+        results = await scraper.scrape()
+        assert results == []

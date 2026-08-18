@@ -98,9 +98,14 @@ class RemoteOKScraper(BaseScraper):
             salary_min = _int_or_none(item.get("salary_min"))
             salary_max = _int_or_none(item.get("salary_max"))
 
-            # Tags (list of strings from API)
-            raw_tags = item.get("tags") or []
-            tags = [str(t) for t in raw_tags if t]
+            # Tags (defensive parsing against schema drift)
+            raw_tags = item.get("tags")
+            if isinstance(raw_tags, list):
+                tags = [str(t) for t in raw_tags if t is not None and str(t).strip()]
+            elif isinstance(raw_tags, str) and raw_tags.strip():
+                tags = [raw_tags.strip()]
+            else:
+                tags = []
 
             job = JobListing(
                 external_id=external_id,

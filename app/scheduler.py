@@ -22,6 +22,11 @@ scheduler = AsyncIOScheduler()
 last_scrape_at: Optional[datetime] = None
 
 
+def get_last_scrape_at() -> Optional[datetime]:
+    """Return the timestamp of the most recent completed scrape run."""
+    return last_scrape_at
+
+
 async def run_scrape() -> int:
     """
     Execute a full scrape cycle and persist results to DB.
@@ -37,19 +42,19 @@ async def run_scrape() -> int:
     listings = await scraper.scrape()
 
     added = 0
-    async with get_session() as session:
-        for job in listings:
-            # Check for existing record by (external_id, source)
-            stmt = select(JobListing).where(
-                JobListing.external_id == job.external_id,
-                JobListing.source == job.source,
+    if listings:
+        async with get_session() as session:
+            # Query existing IDs for this source in a single query
+            stmt = select(JobListing.external_id).where(
+                JobListing.source == scraper.source
             )
             result = await session.exec(stmt)
-            existing = result.first()
+            existing_ids = set(result.all())
 
-            if existing is None:
-                session.add(job)
-                added += 1
+            new_jobs = [job for job in listings if job.external_id not in existing_ids]
+            if new_jobs:
+                session.add_all(new_jobs)
+                added = len(new_jobs)
 
     last_scrape_at = datetime.now(tz=timezone.utc)
     logger.info("Scrape complete — %d new jobs added", added)

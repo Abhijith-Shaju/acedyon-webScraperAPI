@@ -13,6 +13,8 @@ from datetime import datetime, timezone
 from typing import Optional
 
 from sqlmodel import Field, SQLModel
+from sqlalchemy import UniqueConstraint
+from pydantic import BaseModel
 
 
 class JobListing(SQLModel, table=True):
@@ -23,6 +25,9 @@ class JobListing(SQLModel, table=True):
     across repeated scrape runs.
     """
     __tablename__ = "jobs"
+    __table_args__ = (
+        UniqueConstraint("external_id", "source", name="uq_job_external_source"),
+    )
 
     id: Optional[int] = Field(default=None, primary_key=True)
 
@@ -74,3 +79,35 @@ class JobListing(SQLModel, table=True):
             "posted_at": self.posted_at.isoformat() if self.posted_at else None,
             "scraped_at": self.scraped_at.isoformat(),
         }
+
+
+# Pydantic Response Schemas for OpenAPI Documentation
+class JobResponse(BaseModel):
+    id: Optional[int] = None
+    external_id: str
+    source: str
+    title: str
+    company: str
+    url: str
+    location: Optional[str] = None
+    salary_min: Optional[int] = None
+    salary_max: Optional[int] = None
+    tags: list[str] = []
+    posted_at: Optional[str] = None
+    scraped_at: str
+
+
+class HealthResponse(BaseModel):
+    status: str
+    last_scrape: Optional[str] = None
+
+
+class ScrapeResponse(BaseModel):
+    jobs_added: int
+    status: str
+
+
+class StatsResponse(BaseModel):
+    total_jobs: int
+    by_source: dict[str, int]
+    last_scrape: Optional[str] = None

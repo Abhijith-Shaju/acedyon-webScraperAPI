@@ -89,3 +89,40 @@ class TestFetchRetryBehavior:
     def test_max_retries_constant_is_reasonable(self):
         """MAX_RETRIES should be between 2 and 6 — enough but not infinite."""
         assert 2 <= MAX_RETRIES <= 6
+
+    @respx.mock
+    async def test_invalid_retry_after_header_does_not_crash(self):
+        """Malformed Retry-After (e.g. string 'soon') must not raise ValueError."""
+        route = respx.get("https://example.com/api")
+        route.side_effect = [
+            httpx.Response(429, headers={"Retry-After": "invalid-format"}),
+            httpx.Response(200, json={"ok": True}),
+        ]
+        response = await fetch("https://example.com/api")
+        assert response.status_code == 200
+        assert route.call_count == 2
+
+    @respx.mock
+    async def test_custom_headers_merged_with_fingerprint(self):
+        """Explicit headers passed to fetch() should be included in request."""
+        captured = {}
+
+        def capture(request, route):
+            captured["x_test"] = request.headers.get("x-test-header", "")
+            return httpx.Response(200, json={})
+
+        respx.get("https://example.com/api").mock(side_effect=capture)
+        await fetch("https://example.com/api", headers={"x-test-header": "test-val-123"})
+        assert captured["x_test"] == "test-val-123"
+
+    @respx.mock
+    async def test_network_transport_error_triggers_retry(self):
+        """Transport errors (connection drops) should be retried."""
+        route = respx.get("https://example.com/api")
+        route.side_effect = [
+            httpx.ConnectError("Connection dropped"),
+            httpx.Response(200, json={"recovered": True}),
+        ]
+        response = await fetch("https://example.com/api")
+        assert response.status_code == 200
+        assert route.call_count == 2
